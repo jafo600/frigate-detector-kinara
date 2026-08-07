@@ -45,10 +45,10 @@ class InferencePipeline:
             result[index] = (
                 detection.class_id,
                 detection.score,
-                detection.y1,
-                detection.x1,
-                detection.y2,
-                detection.x2,
+                detection.y1 / tensor.shape[-2],
+                detection.x1 / tensor.shape[-1],
+                detection.y2 / tensor.shape[-2],
+                detection.x2 / tensor.shape[-1],
             )
 
         result = np.ascontiguousarray(result)

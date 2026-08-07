@@ -53,7 +53,17 @@ def test_pipeline_passes_data_between_runtime_and_postprocessor() -> None:
 
     np.testing.assert_allclose(
         result[0],
-        np.array([1, 0.9, 20, 10, 40, 30], dtype=np.float32),
+        np.array(
+        [
+            1,
+            0.9,
+            20 / 640,
+            10 / 640,
+            40 / 640,
+            30 / 640,
+        ],
+        dtype=np.float32,
+    ),
     )
 
     assert result.shape == (20, 6)
