@@ -12,7 +12,6 @@ from frigate_detector_kinara.postprocessing.yolov8 import YOLOv8Postprocessor
 from frigate_detector_kinara.runtime import AraRuntime
 from frigate_detector_kinara.runtime.backend.dvapi_backend import DvapiBackend
 
-
 MODEL_PATH = "/opt/kinara/models/model.dvm"
 SDK_ROOT = "/opt/kinara"
 KINARA_HOST = "192.168.1.10"

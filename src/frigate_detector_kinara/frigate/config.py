@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from pathlib import Path
-
-from pydantic import Field
-from typing_extensions import Literal
+from typing import Literal
 
 from frigate.detectors.detector_config import BaseDetectorConfig
-
+from pydantic import Field
 
 DETECTOR_KEY = "kinara"
 

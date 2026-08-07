@@ -7,11 +7,9 @@ import os
 from time import perf_counter_ns
 
 import numpy as np
+from frigate.detectors.detection_api import DetectionApi
 from numpy.typing import NDArray
 
-from frigate.detectors.detection_api import DetectionApi
-
-from ...config import KinaraDetectorConfig
 from frigate_detector_kinara.pipeline.inference_pipeline import (
     InferencePipeline,
 )
@@ -24,6 +22,7 @@ from frigate_detector_kinara.runtime.backend.dvapi_backend import (
 )
 from frigate_detector_kinara.utils.profiler import RuntimeProfiler
 
+from ...config import KinaraDetectorConfig
 
 logger = logging.getLogger(__name__)
 

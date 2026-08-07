@@ -1,6 +1,7 @@
 """Tests for YOLOv8 postprocessing."""
 
 import numpy as np
+import pytest
 
 from frigate_detector_kinara.postprocessing import YOLOv8Postprocessor
 
@@ -13,30 +14,18 @@ def test_constructor_defaults() -> None:
 
 
 def test_invalid_threshold() -> None:
-    try:
+    with pytest.raises(ValueError):
         YOLOv8Postprocessor(confidence_threshold=2.0)
-    except ValueError:
-        return
-
-    assert False, "Expected ValueError"
 
 
 def test_invalid_iou() -> None:
-    try:
+    with pytest.raises(ValueError):
         YOLOv8Postprocessor(iou_threshold=-0.1)
-    except ValueError:
-        return
-
-    assert False, "Expected ValueError"
 
 
 def test_invalid_dimensions() -> None:
-    try:
+    with pytest.raises(ValueError):
         YOLOv8Postprocessor(model_width=0)
-    except ValueError:
-        return
-
-    assert False, "Expected ValueError"
 
 
 def test_empty_outputs() -> None:

@@ -1,4 +1,5 @@
 import argparse
+
 import numpy as np
 
 from frigate_detector_kinara.runtime.backend.dvapi_backend import DvapiBackend
