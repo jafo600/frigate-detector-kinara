@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from frigate.detectors.detection_api import DetectionApi
 
-from frigate_detector_kinara.frigate.config import KinaraDetectorConfig
+from ...config import KinaraDetectorConfig
 from frigate_detector_kinara.pipeline.inference_pipeline import InferencePipeline
 from frigate_detector_kinara.postprocessing.yolov8 import YOLOv8Postprocessor
 from frigate_detector_kinara.runtime import AraRuntime
@@ -42,3 +42,4 @@ class KinaraDetector(DetectionApi):
 
     def detect_raw(self, tensor_input):
         return self._pipeline.detect(tensor_input)
+
