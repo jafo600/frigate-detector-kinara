@@ -1,0 +1,114 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+
+[project]
+name = "frigate-detector-kinara"
+version = "0.1.0.dev0"
+description = "Native Kinara Ara-2 detector integration for Frigate."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [
+    { name = "Jacek K." },
+]
+keywords = [
+    "frigate",
+    "kinara",
+    "ara-2",
+    "computer-vision",
+    "object-detection",
+    "edge-ai",
+]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "numpy>=1.26,<3",
+    "opencv-python-headless>=4.10",
+]
+
+
+[project.optional-dependencies]
+dev = [
+    "hatchling",
+    "mypy",
+    "pytest",
+    "pytest-cov",
+    "ruff",
+]
+
+
+[project.urls]
+Homepage = "https://github.com/OWNER/frigate-detector-kinara"
+Repository = "https://github.com/OWNER/frigate-detector-kinara"
+Issues = "https://github.com/OWNER/frigate-detector-kinara/issues"
+
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/frigate_detector_kinara"]
+
+
+[tool.pytest.ini_options]
+addopts = [
+    "--strict-config",
+    "--strict-markers",
+    "--cov=frigate_detector_kinara",
+    "--cov-report=term-missing",
+]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+
+[tool.ruff]
+target-version = "py311"
+line-length = 88
+src = ["src", "tests"]
+
+
+[tool.ruff.lint]
+select = [
+    "E",
+    "F",
+    "I",
+    "B",
+    "UP",
+    "SIM",
+    "RUF",
+]
+ignore = []
+
+
+[tool.ruff.lint.isort]
+known-first-party = ["frigate_detector_kinara"]
+
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "tests"]
+mypy_path = "src"
+warn_unused_configs = true
+
+
+[tool.coverage.run]
+branch = true
+source = ["frigate_detector_kinara"]
+
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]
