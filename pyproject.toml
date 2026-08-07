@@ -48,9 +48,9 @@ dev = [
 
 
 [project.urls]
-Homepage = "https://github.com/OWNER/frigate-detector-kinara"
-Repository = "https://github.com/OWNER/frigate-detector-kinara"
-Issues = "https://github.com/OWNER/frigate-detector-kinara/issues"
+Homepage = "https://github.com/jafo600/frigate-detector-kinara"
+Repository = "https://github.com/jafo600/frigate-detector-kinara"
+Issues = "https://github.com/jafo600/frigate-detector-kinara/issues"
 
 
 [tool.hatch.build.targets.wheel]
