@@ -51,6 +51,7 @@ class DvapiBackend:
             if port is not None
             else int(os.environ.get("KINARA_PORT", str(DEFAULT_PORT)))
         )
+
         if not 1 <= configured_port <= 65_535:
             raise KinaraConfigurationError(
                 f"Kinara port must be between 1 and 65535, got {configured_port}."
@@ -89,6 +90,7 @@ class DvapiBackend:
             return self._dvapi
 
         dvapi_path = self.sdk_root / "art/linux/x86/include"
+
         if not dvapi_path.is_dir():
             raise KinaraSdkNotAvailableError(
                 "Kinara SDK Python API directory does not exist: "
@@ -111,32 +113,63 @@ class DvapiBackend:
         self._dvapi = dvapi
         return dvapi
 
-    def load_model(self, model_path: str) -> None:
-        """Connect to the Kinara proxy and load a compiled DVM model."""
-        path = Path(model_path)
-        if not path.is_file():
-            raise KinaraModelError(f"Kinara model file does not exist: {path}")
-
-        if self.is_ready:
-            self.close()
-
-        dvapi = self._load_sdk()
-
-        status, session = dvapi.DVSession.create_via_tcp_ipv4_socket(
-            self.host,
-            self.port,
+    def _create_session(self, dvapi: ModuleType) -> Any:
+        """Create a DVAPI session while avoiding the socket_str decode bug."""
+        status, raw_session = (
+            dvapi.dv_session_create_via_tcp_ipv4_socket(
+                self.host,
+                self.port,
+            )
         )
-        if status != dvapi.dv_status_code.DV_SUCCESS or session is None:
+
+        if (
+            status != dvapi.dv_status_code.DV_SUCCESS
+            or not raw_session
+        ):
             raise KinaraConnectionError(
                 "Unable to connect to the Kinara inference proxy at "
                 f"{self.host}:{self.port}; status={status}."
             )
 
+        session = dvapi.DVSession.__new__(dvapi.DVSession)
+        session._session = raw_session
+        session.handle = raw_session[0].handle
+        session.socket_type = raw_session[0].socket_type
+        session.socket_str = f"{self.host}:{self.port}"
+        session.options = None
+        session.fault_callback_ptr = None
+        session.power_state_callback_ptr = None
+        session._ep_list = None
+        session.ep_list = []
+        session.inf_map = {}
+
+        return session
+
+    def load_model(self, model_path: str) -> None:
+        """Connect to the Kinara proxy and load a compiled DVM model."""
+        path = Path(model_path)
+
+        if not path.is_file():
+            raise KinaraModelError(
+                f"Kinara model file does not exist: {path}"
+            )
+
+        if self.is_ready:
+            self.close()
+
+        dvapi = self._load_sdk()
+        session = self._create_session(dvapi)
+
         try:
             status, endpoints = session.get_endpoint_list()
-            if status != dvapi.dv_status_code.DV_SUCCESS or not endpoints:
+
+            if (
+                status != dvapi.dv_status_code.DV_SUCCESS
+                or not endpoints
+            ):
                 raise KinaraConnectionError(
-                    f"No active Kinara Ara-2 endpoint is available; status={status}."
+                    "No active Kinara Ara-2 endpoint is available; "
+                    f"status={status}."
                 )
 
             endpoint = endpoints[0]
@@ -146,10 +179,16 @@ class DvapiBackend:
                 str(path),
                 model_name=self.model_name,
             )
-            if status != dvapi.dv_status_code.DV_SUCCESS or model is None:
+
+            if (
+                status != dvapi.dv_status_code.DV_SUCCESS
+                or model is None
+            ):
                 raise KinaraModelError(
-                    f"Unable to load the Kinara DVM model; status={status}."
+                    "Unable to load the Kinara DVM model; "
+                    f"status={status}."
                 )
+
         except Exception:
             with suppress(Exception):
                 session.close()
@@ -163,7 +202,8 @@ class DvapiBackend:
         """Run synchronous inference and return output tensors."""
         if not self.is_ready:
             raise KinaraInferenceError(
-                "The DVAPI backend is not ready. Load a model before inference."
+                "The DVAPI backend is not ready. "
+                "Load a model before inference."
             )
 
         dvapi = self._load_sdk()
@@ -178,7 +218,8 @@ class DvapiBackend:
 
         if array.shape != expected_shape:
             raise KinaraInferenceError(
-                f"Invalid input shape {array.shape}; expected {expected_shape}."
+                f"Invalid input shape {array.shape}; "
+                f"expected {expected_shape}."
             )
 
         if array.dtype != np.int8:
@@ -197,7 +238,10 @@ class DvapiBackend:
             endpoint=self._endpoint,
         )
 
-        if status != dvapi.dv_status_code.DV_SUCCESS or response is None:
+        if (
+            status != dvapi.dv_status_code.DV_SUCCESS
+            or response is None
+        ):
             raise KinaraInferenceError(
                 f"Kinara inference failed; status={status}."
             )
@@ -209,24 +253,29 @@ class DvapiBackend:
             for index in sorted(output_map):
                 raw = output_map[index].numpy_data.copy()
                 output_param = self._model.output_param[index]
+
                 outputs.append(
-                    raw.reshape(output_param.nch, output_param.height)
+                    raw.reshape(
+                        output_param.nch,
+                        output_param.height,
+                    )
                 )
 
             return outputs
+
         finally:
             del response
 
     def close(self) -> None:
-        """Unload the model and close the DVAPI session."""
+        """Release model and session resources."""
         if self._model is not None:
             with suppress(Exception):
                 self._model.unload()
-            self._model = None
 
         if self._session is not None:
             with suppress(Exception):
                 self._session.close()
-            self._session = None
 
+        self._model = None
         self._endpoint = None
+        self._session = None
