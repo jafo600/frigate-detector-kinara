@@ -1,11 +1,10 @@
 """Tests for the reusable inference pipeline."""
-
 from __future__ import annotations
 
 import numpy as np
-import pytest
 
 from frigate_detector_kinara.pipeline import InferencePipeline
+from frigate_detector_kinara.postprocessing.base import Detection
 
 
 class FakeRuntime:
@@ -19,11 +18,11 @@ class FakeRuntime:
 
 
 class FakePostprocessor:
-    def __init__(self, detections: np.ndarray) -> None:
+    def __init__(self, detections: list[Detection]) -> None:
         self.detections = detections
         self.received_outputs: list[np.ndarray] | None = None
 
-    def process(self, outputs: list[np.ndarray]) -> np.ndarray:
+    def postprocess(self, outputs: list[np.ndarray]) -> list[Detection]:
         self.received_outputs = outputs
         return self.detections
 
@@ -31,7 +30,17 @@ class FakePostprocessor:
 def test_pipeline_passes_data_between_runtime_and_postprocessor() -> None:
     tensor = np.zeros((3, 640, 640), dtype=np.int8)
     outputs = [np.ones((1, 10), dtype=np.int8)]
-    expected = np.zeros((20, 6), dtype=np.float64)
+
+    expected = [
+        Detection(
+            class_id=1,
+            score=0.9,
+            x1=10,
+            y1=20,
+            x2=30,
+            y2=40,
+        )
+    ]
 
     runtime = FakeRuntime(outputs)
     postprocessor = FakePostprocessor(expected)
@@ -41,28 +50,26 @@ def test_pipeline_passes_data_between_runtime_and_postprocessor() -> None:
 
     assert runtime.received_tensor is tensor
     assert postprocessor.received_outputs is outputs
+
+    np.testing.assert_allclose(
+        result[0],
+        np.array([1, 0.9, 20, 10, 40, 30], dtype=np.float32),
+    )
+
     assert result.shape == (20, 6)
     assert result.dtype == np.float32
     assert result.flags.c_contiguous
 
 
-def test_pipeline_rejects_invalid_detection_shape() -> None:
-    runtime = FakeRuntime([])
-    postprocessor = FakePostprocessor(np.zeros((10, 6), dtype=np.float32))
-    pipeline = InferencePipeline(runtime, postprocessor)
-
-    with pytest.raises(ValueError, match=r"shape \(20, 6\)"):
-        pipeline.detect(np.zeros((3, 640, 640), dtype=np.int8))
-
-
-def test_pipeline_rejects_non_finite_values() -> None:
-    detections = np.zeros((20, 6), dtype=np.float32)
-    detections[0, 1] = np.nan
-
+def test_pipeline_returns_zero_padded_array() -> None:
     pipeline = InferencePipeline(
         FakeRuntime([]),
-        FakePostprocessor(detections),
+        FakePostprocessor([]),
     )
 
-    with pytest.raises(ValueError, match="non-finite"):
-        pipeline.detect(np.zeros((3, 640, 640), dtype=np.int8))
+    result = pipeline.detect(
+        np.zeros((3, 640, 640), dtype=np.int8)
+    )
+
+    assert result.shape == (20, 6)
+    assert np.count_nonzero(result) == 0
