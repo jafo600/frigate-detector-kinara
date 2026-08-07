@@ -66,6 +66,9 @@ addopts = [
 ]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "integration: tests requiring a real Kinara Ara-2 device and SDK",
+]
 
 
 [tool.ruff]
