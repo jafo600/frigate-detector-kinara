@@ -1,4 +1,4 @@
-ARG FRIGATE_IMAGE=ghcr.io/blakeblackshear/frigate:stable
+ARG FRIGATE_IMAGE=ghcr.io/blakeblackshear/frigate:0.17.2
 FROM ${FRIGATE_IMAGE}
 
 USER root
