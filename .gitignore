@@ -31,3 +31,10 @@ Thumbs.db
 # Local models / generated artifacts
 output/
 tmp/
+
+# Proprietary Kinara SDK / model artifacts
+*.dvm
+kinara-sdk/
+kinara_sdk/
+kinara-runtime/
+kinara_customerReadyPackage*/

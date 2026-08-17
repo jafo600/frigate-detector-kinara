@@ -1,5 +1,7 @@
 # Frigate Detector Kinara
 
+
+> **Disclaimer:** This is an independent community project and is not affiliated with or endorsed by Frigate, Inc.
 Native **Kinara Ara-2 detector integration for Frigate**.
 
 This project provides a native Frigate detector plugin that runs object-detection inference on a Kinara Ara-2 accelerator through the Kinara DVAPI runtime.
