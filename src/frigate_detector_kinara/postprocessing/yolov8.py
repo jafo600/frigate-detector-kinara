@@ -142,9 +142,6 @@ def _decode_head(
         axis=1,
     )
 
-    class_scores = 1.0 / (
-        1.0 + np.exp(-class_logits)
-    )
 
     grid_y, grid_x = np.meshgrid(
         np.arange(side, dtype=np.float32),
@@ -170,7 +167,7 @@ def _decode_head(
         axis=1,
     )
 
-    return boxes, class_scores.T
+    return boxes, class_logits.T
 
 
 def decode_yolov8(
@@ -215,22 +212,22 @@ def decode_yolov8(
     for head_index, (head, stride) in enumerate(
         zip(heads, STRIDES, strict=True)
     ):
-        boxes, scores = _decode_head(
+        boxes, class_logits = _decode_head(
             head,
             head_index,
             stride,
         )
-
         class_ids = np.argmax(
-            scores,
+            class_logits,
             axis=1,
         )
-
-        best_scores = scores[
-            np.arange(scores.shape[0]),
+        best_logits = class_logits[
+            np.arange(class_logits.shape[0]),
             class_ids,
         ]
-
+        best_scores = 1.0 / (
+            1.0 + np.exp(-best_logits)
+        )
         mask = best_scores >= confidence_threshold
 
         if not np.any(mask):

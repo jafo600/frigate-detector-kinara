@@ -75,3 +75,41 @@ def test_single_detection() -> None:
     assert detection.score > 0.1
     assert detection.x2 > detection.x1
     assert detection.y2 > detection.y1
+
+def test_sigmoid_after_argmax_matches_full_sigmoid() -> None:
+    logits = np.array(
+        [
+            [-10.0, -1.0, 0.0, 2.0],
+            [5.0, 1.0, -3.0, 4.0],
+            [-2.0, -2.5, -0.5, -1.0],
+        ],
+        dtype=np.float32,
+    )
+
+    full_scores = 1.0 / (1.0 + np.exp(-logits))
+
+    full_class_ids = np.argmax(full_scores, axis=1)
+    full_best_scores = full_scores[
+        np.arange(full_scores.shape[0]),
+        full_class_ids,
+    ]
+
+    optimized_class_ids = np.argmax(logits, axis=1)
+    best_logits = logits[
+        np.arange(logits.shape[0]),
+        optimized_class_ids,
+    ]
+    optimized_best_scores = 1.0 / (
+        1.0 + np.exp(-best_logits)
+    )
+
+    np.testing.assert_array_equal(
+        optimized_class_ids,
+        full_class_ids,
+    )
+    np.testing.assert_allclose(
+        optimized_best_scores,
+        full_best_scores,
+        rtol=1e-6,
+        atol=1e-6,
+    )
