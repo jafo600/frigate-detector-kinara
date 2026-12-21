@@ -16,6 +16,7 @@ from frigate_detector_kinara.pipeline.inference_pipeline import (
 from frigate_detector_kinara.postprocessing.factory import (
     create_postprocessor,
 )
+from frigate_detector_kinara.preprocessing.kinara import quantize_uint8
 from frigate_detector_kinara.runtime import AraRuntime
 from frigate_detector_kinara.runtime.backend.dvapi_backend import (
     DvapiBackend,
@@ -137,15 +138,7 @@ class KinaraDetector(DetectionApi):
             )
 
         if tensor.dtype == np.uint8:
-            prepared = np.rint(
-                tensor.astype(np.float32) - 127.5
-            )
-
-            prepared = np.clip(
-                prepared,
-                -128,
-                127,
-            ).astype(np.int8)
+            prepared = quantize_uint8(tensor)
 
         elif tensor.dtype == np.int8:
             prepared = tensor

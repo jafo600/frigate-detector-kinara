@@ -14,6 +14,14 @@ from frigate_detector_kinara.preprocessing.base import (
 )
 
 
+def quantize_uint8(tensor: Frame) -> InputTensor:
+    """Round x - 127.5 to nearest even and saturate directly to signed bytes."""
+    # A 2D view avoids OpenCV interpreting the last axis as channels.
+    plane = np.ascontiguousarray(tensor).reshape(-1, tensor.shape[-1])
+    result = cv2.addWeighted(plane, 1.0, plane, 0.0, -127.5, dtype=cv2.CV_8S)
+    return result.reshape(tensor.shape)
+
+
 @dataclass(frozen=True, slots=True)
 class KinaraPreprocessor:
     """Prepare BGR images for a Kinara Ara-2 int8 model."""
@@ -58,16 +66,13 @@ def preprocess_image(
         interpolation=cv2.INTER_LINEAR,
     )
 
-    # Kinara model expects signed int8:
-    # uint8 pixels 0..255 are shifted to approximately -128..127.
-    quantized = np.rint(
-        resized.astype(np.float32) - 127.5,
-    )
-    quantized = np.clip(
-        quantized,
-        -128,
-        127,
-    ).astype(np.int8)
+    if resized.dtype == np.uint8:
+        quantized = quantize_uint8(resized)
+    else:
+        # Preserve the original conversion for other image depths.
+        quantized = np.clip(
+            np.rint(resized.astype(np.float32) - 127.5), -128, 127
+        ).astype(np.int8)
 
     tensor: InputTensor = np.ascontiguousarray(
         np.transpose(quantized, (2, 0, 1)),
