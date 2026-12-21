@@ -13,8 +13,8 @@ from numpy.typing import NDArray
 from frigate_detector_kinara.pipeline.inference_pipeline import (
     InferencePipeline,
 )
-from frigate_detector_kinara.postprocessing.yolov8 import (
-    YOLOv8Postprocessor,
+from frigate_detector_kinara.postprocessing.factory import (
+    create_postprocessor,
 )
 from frigate_detector_kinara.runtime import AraRuntime
 from frigate_detector_kinara.runtime.backend.dvapi_backend import (
@@ -85,9 +85,15 @@ class KinaraDetector(DetectionApi):
         runtime = AraRuntime(backend)
         runtime.load_model(str(detector_config.model.path))
 
-        postprocessor = YOLOv8Postprocessor(
+        postprocessor = create_postprocessor(
+            backend.output_params,
             model_width=self._width,
             model_height=self._height,
+        )
+
+        logger.info(
+            "Kinara selected postprocessor: %s",
+            type(postprocessor).__name__,
         )
 
         self._runtime = runtime

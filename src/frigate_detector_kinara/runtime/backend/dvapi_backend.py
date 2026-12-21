@@ -84,20 +84,40 @@ class DvapiBackend:
             and self._model is not None
         )
 
+    @property
+    def output_params(self) -> tuple[Any, ...]:
+        """Return output metadata for the loaded model."""
+        if self._model is None:
+            raise KinaraModelError(
+                "Load a Kinara model before reading output metadata."
+            )
+        return tuple(self._model.output_param)
+
     def _load_sdk(self) -> ModuleType:
         """Load and return the proprietary DVAPI Python module."""
         if self._dvapi is not None:
             return self._dvapi
 
-        dvapi_path = self.sdk_root / "art/linux/x86/include"
+        candidates = (
+            self.sdk_root / "x86/include",
+            self.sdk_root / "art/linux/x86/include",
+        )
+        dvapi_path = next(
+            (candidate for candidate in candidates
+             if (candidate / "dvapi.py").is_file()),
+            None,
+        )
 
-        if not dvapi_path.is_dir():
+        if dvapi_path is None:
             raise KinaraSdkNotAvailableError(
-                "Kinara SDK Python API directory does not exist: "
-                f"{dvapi_path}. Set DV_TGT_ROOT or pass sdk_root."
+                "Kinara SDK Python API (dvapi.py) not found under "
+                f"{self.sdk_root}. Set DV_TGT_ROOT or pass sdk_root."
             )
 
-        os.environ["DV_TGT_ROOT"] = str(self.sdk_root)
+        if dvapi_path == self.sdk_root / "x86/include":
+            os.environ.pop("DV_TGT_ROOT", None)
+        else:
+            os.environ["DV_TGT_ROOT"] = str(self.sdk_root)
 
         path_string = str(dvapi_path)
         if path_string not in sys.path:
@@ -114,7 +134,25 @@ class DvapiBackend:
         return dvapi
 
     def _create_session(self, dvapi: ModuleType) -> Any:
-        """Create a DVAPI session while avoiding the socket_str decode bug."""
+        """Create a session using the public API when available."""
+        factory = getattr(
+            dvapi.DVSession,
+            "create_via_tcp_ipv4_socket",
+            None,
+        )
+        if callable(factory):
+            status, session = factory(self.host, self.port)
+            if (
+                status != dvapi.dv_status_code.DV_SUCCESS
+                or session is None
+            ):
+                raise KinaraConnectionError(
+                    "Unable to connect to the Kinara inference proxy at "
+                    f"{self.host}:{self.port}; status={status}."
+                )
+            return session
+
+        # Compatibility fallback for older SDK versions.
         status, raw_session = (
             dvapi.dv_session_create_via_tcp_ipv4_socket(
                 self.host,
@@ -251,14 +289,38 @@ class DvapiBackend:
             outputs: list[Tensor] = []
 
             for index in sorted(output_map):
-                raw = output_map[index].numpy_data.copy()
+                raw = np.ascontiguousarray(
+                    output_map[index].numpy_data
+                ).view(np.uint8)
                 output_param = self._model.output_param[index]
 
-                outputs.append(
-                    raw.reshape(
-                        output_param.nch,
-                        output_param.height,
+                bpp = output_param.bpp
+                signed = output_param.postprocess_param.is_signed
+
+                if bpp not in (1, 2, 4):
+                    raise KinaraInferenceError(
+                        f"Unsupported output element size: {bpp} bytes."
                     )
+
+                dtype = np.dtype(
+                    ("i" if signed else "u") + str(bpp)
+                ).newbyteorder("<")
+
+                expected_elements = (
+                    output_param.nch * output_param.height
+                )
+                expected_bytes = expected_elements * bpp
+
+                if raw.size != expected_bytes:
+                    raise KinaraInferenceError(
+                        f"Output tensor {index} has {raw.size} bytes; "
+                        f"expected {expected_bytes}."
+                    )
+
+                outputs.append(
+                    raw.view(dtype)
+                    .reshape(output_param.nch, output_param.height)
+                    .copy()
                 )
 
             return outputs
