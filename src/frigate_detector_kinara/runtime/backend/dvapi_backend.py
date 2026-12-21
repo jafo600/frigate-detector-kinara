@@ -133,14 +133,43 @@ class DvapiBackend:
         self._dvapi = dvapi
         return dvapi
 
-    def _create_session(self, dvapi: ModuleType) -> Any:
-        """Create a session using the public API when available."""
-        factory = getattr(
-            dvapi.DVSession,
-            "create_via_tcp_ipv4_socket",
-            None,
+    @staticmethod
+    def _needs_session_workaround(dvapi: ModuleType) -> bool:
+        """Select the session path before either API allocates a native session."""
+        try:
+            read_version = dvapi.dv_get_client_lib_version
+        except AttributeError:
+            return True  # Legacy SDK without version reporting.
+
+        try:
+            result = read_version()
+            if result is None:
+                raise ValueError("DVAPI returned no version")
+            version = (result.major, result.minor, result.patch, result.patch_minor)
+            if any(type(n) is not int or not 0 <= n <= 255 for n in version):
+                raise ValueError("Invalid DVAPI version fields")
+        except Exception as exc:
+            raise KinaraSdkNotAvailableError(
+                "Unable to read the DVAPI client library version."
+            ) from exc
+
+        if version == (3, 0, 0, 0):
+            return False
+        if version[0] == 2:
+            # SDK 2.x compatibility has not been validated on hardware.
+            return True
+        raise KinaraSdkNotAvailableError(
+            f"Unsupported DVAPI client library version: {version!r}."
         )
-        if callable(factory):
+
+    def _create_session(self, dvapi: ModuleType) -> Any:
+        """Open once. A constructor failure can leave a native session open."""
+        if not self._needs_session_workaround(dvapi):
+            factory = getattr(dvapi.DVSession, "create_via_tcp_ipv4_socket", None)
+            if not callable(factory):
+                raise KinaraSdkNotAvailableError(
+                    "DVAPI 3.0.0.0 lacks the public TCP session factory."
+                )
             status, session = factory(self.host, self.port)
             if (
                 status != dvapi.dv_status_code.DV_SUCCESS
@@ -152,7 +181,7 @@ class DvapiBackend:
                 )
             return session
 
-        # Compatibility fallback for older SDK versions.
+        # Bypass DVSession.__init__ and its unsafe socket_str UTF-8 decode.
         status, raw_session = (
             dvapi.dv_session_create_via_tcp_ipv4_socket(
                 self.host,

@@ -1,15 +1,19 @@
 """Tests for the Kinara DVAPI backend configuration."""
 
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock, call
 
-import pytest
 import numpy as np
+import pytest
 
 from frigate_detector_kinara.runtime.backend import DvapiBackend
 from frigate_detector_kinara.runtime.exceptions import (
     KinaraConfigurationError,
+    KinaraConnectionError,
     KinaraInferenceError,
     KinaraModelError,
+    KinaraSdkNotAvailableError,
 )
 
 
@@ -75,7 +79,6 @@ def test_backend_accepts_custom_configuration() -> None:
 )
 def test_infer_decodes_output_tensor_dtype(dtype, values, signed) -> None:
     """Output bytes must be interpreted using the SDK tensor metadata."""
-    from types import SimpleNamespace
 
     import numpy as np
 
@@ -118,28 +121,136 @@ def test_infer_decodes_output_tensor_dtype(dtype, values, signed) -> None:
     np.testing.assert_array_equal(result[0], expected)
 
 
-def test_create_session_uses_public_sdk_factory() -> None:
-    """Prefer the public DVSession factory when the SDK provides it."""
-    from types import SimpleNamespace
+Version = tuple[int, int, int, int]
 
-    expected_session = object()
-    calls = []
 
+def fake_sdk(version: Version | None, calls: Mock) -> ModuleType:
     class FakeDVSession:
-        @staticmethod
-        def create_via_tcp_ipv4_socket(host, port):
-            calls.append((host, port))
-            return 0, expected_session
+        create_via_tcp_ipv4_socket = calls.public
 
-    fake_dvapi = SimpleNamespace(
-        DVSession=FakeDVSession,
-        dv_status_code=SimpleNamespace(DV_SUCCESS=0),
-    )
+        def __init__(self) -> None:
+            pytest.fail("Legacy constructor must be bypassed")
 
+    sdk = ModuleType("dvapi")
+    sdk.DVSession = FakeDVSession
+    sdk.dv_status_code = SimpleNamespace(DV_SUCCESS=0)
+    sdk.dv_session_create_via_tcp_ipv4_socket = calls.native
+    if version is not None:
+        major, minor, patch, patch_minor = version
+        calls.version.return_value = SimpleNamespace(
+            major=major, minor=minor, patch=patch, patch_minor=patch_minor
+        )
+        sdk.dv_get_client_lib_version = calls.version
+    return sdk
+
+
+@pytest.mark.parametrize("version", [None, (2, 1, 0, 4)])
+def test_create_session_bypasses_constructor(version: Version | None) -> None:
+    calls = Mock()
+    sdk = fake_sdk(version, calls)
+    raw = [SimpleNamespace(handle=42, socket_type=7, socket_str=b"\xff")]
+    calls.native.return_value = (0, raw)
     backend = DvapiBackend(host="192.0.2.10", port=5500)
 
-    assert backend._create_session(fake_dvapi) is expected_session
-    assert calls == [("192.0.2.10", 5500)]
+    session = backend._create_session(sdk)
+
+    expected = [] if version is None else [call.version()]
+    assert calls.mock_calls == [*expected, call.native("192.0.2.10", 5500)]
+    assert isinstance(session, sdk.DVSession)
+    assert session._session is raw
+    assert session.handle == 42
+    assert session.socket_type == 7
+    assert session.socket_str == "192.0.2.10:5500"
+    assert session.options is session.fault_callback_ptr is None
+    assert session.power_state_callback_ptr is session._ep_list is None
+    assert session.ep_list == []
+    assert session.inf_map == {}
+
+
+def test_create_session_uses_public_sdk_factory() -> None:
+    calls = Mock()
+    sdk = fake_sdk((3, 0, 0, 0), calls)
+    expected_session = object()
+    calls.public.return_value = (0, expected_session)
+    backend = DvapiBackend(host="192.0.2.10", port=5500)
+
+    assert backend._create_session(sdk) is expected_session
+    assert calls.mock_calls == [call.version(), call.public("192.0.2.10", 5500)]
+
+
+@pytest.mark.parametrize(
+    "version", [(3, 0, 0, 1), (3, 0, 1, 0), (3, 1, 0, 0), (4, 0, 0, 0)]
+)
+def test_unknown_version_never_connects(version: Version) -> None:
+    calls = Mock()
+    sdk = fake_sdk(version, calls)
+    with pytest.raises(KinaraSdkNotAvailableError, match="Unsupported"):
+        DvapiBackend()._create_session(sdk)
+    assert calls.mock_calls == [call.version()]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        None,
+        "3.0.0.0",
+        SimpleNamespace(major=2, minor=1, patch=1),
+        SimpleNamespace(major=2, minor=256, patch=0, patch_minor=0),
+        SimpleNamespace(major=3, minor=False, patch=0, patch_minor=0),
+    ],
+)
+def test_invalid_version_result_never_connects(result: object) -> None:
+    calls = Mock()
+    sdk = fake_sdk((3, 0, 0, 0), calls)
+    calls.version.return_value = result
+    with pytest.raises(KinaraSdkNotAvailableError, match="read"):
+        DvapiBackend()._create_session(sdk)
+    assert calls.mock_calls == [call.version()]
+
+
+def test_version_read_error_never_connects() -> None:
+    calls = Mock()
+    sdk = fake_sdk((3, 0, 0, 0), calls)
+    calls.version.side_effect = AttributeError("broken version reader")
+    with pytest.raises(KinaraSdkNotAvailableError, match="read") as error:
+        DvapiBackend()._create_session(sdk)
+    assert error.value.__cause__ is calls.version.side_effect
+    assert calls.mock_calls == [call.version()]
+
+
+def test_missing_public_factory_never_connects() -> None:
+    calls = Mock()
+    sdk = fake_sdk((3, 0, 0, 0), calls)
+    del sdk.DVSession.create_via_tcp_ipv4_socket
+    with pytest.raises(KinaraSdkNotAvailableError, match="factory"):
+        DvapiBackend()._create_session(sdk)
+    assert calls.mock_calls == [call.version()]
+
+
+@pytest.mark.parametrize("version", [None, (2, 0, 0, 0), (3, 0, 0, 0)])
+@pytest.mark.parametrize("status", [0, 1])
+def test_connection_failure_is_final(version: Version | None, status: int) -> None:
+    calls = Mock()
+    sdk = fake_sdk(version, calls)
+    public = version == (3, 0, 0, 0)
+    factory = calls.public if public else calls.native
+    factory.return_value = (status, object() if status else None)
+    backend = DvapiBackend()
+    with pytest.raises(KinaraConnectionError, match=f"status={status}"):
+        backend._create_session(sdk)
+    expected = [] if version is None else [call.version()]
+    connect = call.public if public else call.native
+    assert calls.mock_calls == [*expected, connect(backend.host, backend.port)]
+
+
+def test_decode_error_does_not_reopen_session() -> None:
+    calls = Mock()
+    sdk = fake_sdk((3, 0, 0, 0), calls)
+    calls.public.side_effect = UnicodeDecodeError("utf8", b"\xff", 0, 1, "bad")
+    backend = DvapiBackend()
+    with pytest.raises(UnicodeDecodeError):
+        backend._create_session(sdk)
+    assert calls.mock_calls == [call.version(), call.public(backend.host, backend.port)]
 
 
 def test_output_params_requires_loaded_model() -> None:
@@ -152,7 +263,6 @@ def test_output_params_requires_loaded_model() -> None:
 
 def test_output_params_exposes_loaded_model_metadata() -> None:
     """Output metadata should preserve the model's output ordering."""
-    from types import SimpleNamespace
 
     backend = DvapiBackend()
     first = SimpleNamespace(nch=80, height=8400, bpp=2)
