@@ -218,6 +218,32 @@ Profiling is disabled by default.
 
 When enabled, the detector records timing information for preparation, inference and postprocessing.
 
+### Detailed DVAPI profiling
+
+Set these variables before creating the backend to enable independent
+DVAPI profiling (disabled by default).
+
+```text
+KINARA_DVAPI_PROFILE=1
+KINARA_DVAPI_PROFILE_INTERVAL=100
+```
+
+The interval must be a positive integer and defaults to 100. Each INFO
+entry summarizes a separate window of successful calls. Closing or reloading
+the model discards partial windows. Available compiler configurations are
+logged once per load. DDR bandwidth is reported in the SDK's raw units.
+
+Host times are in milliseconds. Total ends after dropping the response
+reference, before aggregation and logging. Unaccounted time includes status
+checks and statistics collection. Cleanup measures dropping the reference,
+which does not guarantee completion of native deallocation.
+
+Device fields have independent valid counts. Missing measurements appear
+as `NA(n=0)`. Clock values are in MHz and transfer times in milliseconds.
+Hardware and FP times use each sample's own system clock. FP is part of
+hardware time. Transfers may overlap computation. Do not sum these fields
+or interpret the difference from infer_sync wall time as network latency.
+
 ## Development
 
 Create a virtual environment:

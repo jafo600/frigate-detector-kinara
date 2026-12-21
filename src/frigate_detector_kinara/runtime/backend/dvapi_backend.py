@@ -10,12 +10,17 @@ import os
 import sys
 from contextlib import suppress
 from pathlib import Path
+from time import perf_counter_ns
 from types import ModuleType
 from typing import Any
 
 import numpy as np
 
 from frigate_detector_kinara.runtime.backend.base import Tensor
+from frigate_detector_kinara.runtime.backend.dvapi_profiler import (
+    DvapiProfiler,
+    read_stats,
+)
 from frigate_detector_kinara.runtime.exceptions import (
     KinaraConfigurationError,
     KinaraConnectionError,
@@ -69,6 +74,7 @@ class DvapiBackend:
             or os.environ.get("DV_TGT_ROOT", str(DEFAULT_SDK_ROOT))
         )
         self.timeout_ms = timeout_ms
+        self._profiler = DvapiProfiler.from_env()
 
         self._dvapi: ModuleType | None = None
         self._session: Any = None
@@ -264,9 +270,16 @@ class DvapiBackend:
         self._session = session
         self._endpoint = endpoint
         self._model = model
+        if self._profiler is not None:
+            self._profiler.reset()
+            with suppress(Exception):
+                self._profiler.log_compiler(model)
 
     def infer(self, input_tensor: Tensor) -> list[Tensor]:
         """Run synchronous inference and return output tensors."""
+        profiler = self._profiler
+        if profiler is not None:
+            start = perf_counter_ns()
         if not self.is_ready:
             raise KinaraInferenceError(
                 "The DVAPI backend is not ready. "
@@ -294,16 +307,23 @@ class DvapiBackend:
                 f"Invalid input dtype {array.dtype}; expected int8."
             )
 
-        sdk_tensor = dvapi.DVTensor(
-            np.ascontiguousarray(array),
-            input_param,
-        )
+        if profiler is not None:
+            validated = perf_counter_ns()
+        contiguous = np.ascontiguousarray(array)
+        if profiler is not None:
+            converted = perf_counter_ns()
+        sdk_tensor = dvapi.DVTensor(contiguous, input_param)
+        del contiguous
+        if profiler is not None:
+            constructed = perf_counter_ns()
 
         status, response = self._model.infer_sync(
             [sdk_tensor],
             timeout=self.timeout_ms,
             endpoint=self._endpoint,
         )
+        if profiler is not None:
+            inferred = perf_counter_ns()
 
         if (
             status != dvapi.dv_status_code.DV_SUCCESS
@@ -314,7 +334,11 @@ class DvapiBackend:
             )
 
         try:
+            if profiler is not None:
+                extracting = perf_counter_ns()
             output_map = response.get_output_tensors()
+            if profiler is not None:
+                extracted = perf_counter_ns()
             outputs: list[Tensor] = []
 
             for index in sorted(output_map):
@@ -352,13 +376,36 @@ class DvapiBackend:
                     .copy()
                 )
 
-            return outputs
-
+            if profiler is not None:
+                copied = perf_counter_ns()
+                stats: dict[str, float] = {}
+                with suppress(Exception):
+                    stats = read_stats(response)
+                cleaning = perf_counter_ns()
         finally:
             del response
 
+        if profiler is not None:
+            end = perf_counter_ns()
+            stages = {
+                "validation": validated - start,
+                "contiguous": converted - validated,
+                "dv_tensor": constructed - converted,
+                "infer_sync": inferred - constructed,
+                "extraction": extracted - extracting,
+                "conversion_copy": copied - extracted,
+                "cleanup": end - cleaning,
+            }
+            stages["unaccounted"] = end - start - sum(stages.values())
+            stages["total"] = end - start
+            with suppress(Exception):
+                profiler.record(stages, stats)
+        return outputs
+
     def close(self) -> None:
         """Release model and session resources."""
+        if self._profiler is not None:
+            self._profiler.reset()
         if self._model is not None:
             with suppress(Exception):
                 self._model.unload()
