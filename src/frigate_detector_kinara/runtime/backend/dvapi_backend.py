@@ -44,6 +44,7 @@ class DvapiBackend:
         *,
         host: str | None = None,
         port: int | None = None,
+        socket_path: str | Path | None = None,
         model_name: str = DEFAULT_MODEL_NAME,
         sdk_root: str | Path | None = None,
         timeout_ms: int = DEFAULT_TIMEOUT_MS,
@@ -51,23 +52,39 @@ class DvapiBackend:
         """Configure the DVAPI backend without opening a connection."""
         self.host = host or os.environ.get("KINARA_HOST", DEFAULT_HOST)
 
-        configured_port = (
-            port
-            if port is not None
-            else int(os.environ.get("KINARA_PORT", str(DEFAULT_PORT)))
-        )
-
-        if not 1 <= configured_port <= 65_535:
-            raise KinaraConfigurationError(
-                f"Kinara port must be between 1 and 65535, got {configured_port}."
+        if socket_path is None:
+            socket_path = os.environ.get("KINARA_SOCKET_PATH") or None
+        self.socket_path: str | None = None
+        self.port = DEFAULT_PORT
+        if socket_path is not None:
+            if not isinstance(socket_path, (str, Path)):
+                raise KinaraConfigurationError("Expected a socket string or Path.")
+            path = str(socket_path)
+            if (
+                not Path(path).is_absolute()
+                or "\x00" in path
+                or path.rsplit("/", 1)[-1] in ("", ".", "..")
+            ):
+                raise KinaraConfigurationError(
+                    f"Expected an absolute Unix socket file path, got {path!r}."
+                )
+            self.socket_path = path
+        else:
+            self.port = (
+                port
+                if port is not None
+                else int(os.environ.get("KINARA_PORT", str(DEFAULT_PORT)))
             )
+            if not 1 <= self.port <= 65_535:
+                raise KinaraConfigurationError(
+                    f"Kinara port must be between 1 and 65535, got {self.port}."
+                )
 
         if timeout_ms <= 0:
             raise KinaraConfigurationError(
                 f"Inference timeout must be positive, got {timeout_ms}."
             )
 
-        self.port = configured_port
         self.model_name = model_name
         self.sdk_root = Path(
             sdk_root
@@ -170,7 +187,32 @@ class DvapiBackend:
 
     def _create_session(self, dvapi: ModuleType) -> Any:
         """Open once. A constructor failure can leave a native session open."""
-        if not self._needs_session_workaround(dvapi):
+        needs_workaround = self._needs_session_workaround(dvapi)
+        if self.socket_path is not None:
+            if needs_workaround:
+                raise KinaraSdkNotAvailableError(
+                    "Unix socket transport requires DVAPI 3.0.0.0."
+                )
+            factory = getattr(dvapi.DVSession, "create_via_unix_socket", None)
+            if not callable(factory):
+                raise KinaraSdkNotAvailableError(
+                    "DVAPI 3.0.0.0 lacks the public Unix socket session factory."
+                )
+            try:
+                status, session = factory(self.socket_path)
+            except Exception as exc:
+                raise KinaraConnectionError(
+                    f"Unix socket connection failed at {self.socket_path!r} "
+                    "before the SDK returned a status."
+                ) from exc
+            if status != dvapi.dv_status_code.DV_SUCCESS or session is None:
+                raise KinaraConnectionError(
+                    "Unable to connect to the Kinara inference proxy at "
+                    f"{self.socket_path!r}; status={status}."
+                )
+            return session
+
+        if not needs_workaround:
             factory = getattr(dvapi.DVSession, "create_via_tcp_ipv4_socket", None)
             if not callable(factory):
                 raise KinaraSdkNotAvailableError(

@@ -205,6 +205,33 @@ volumes:
 
 The detector plugin uses `/opt/kinara` as its default SDK root.
 
+### Optional Unix domain socket transport
+
+TCP remains the default when `KINARA_SOCKET_PATH` is unset or empty.
+For a same-host proxy listening on a filesystem socket, add the following
+entries to the Frigate service in Docker Compose. Keep the existing Frigate
+detector YAML unchanged.
+
+```yaml
+environment:
+  KINARA_SOCKET_PATH: /run/kinara/proxy.sock
+volumes:
+  - /run/kinara:/run/kinara
+```
+
+With Docker inside an unprivileged LXC, first bind-mount the Proxmox
+host's socket directory into the LXC. The Compose source above refers to
+the directory inside the LXC. Mount the directory so socket recreation
+remains visible. Check UID/GID mappings, directory traversal permissions
+and socket write permission for the Frigate process. The proxy must be
+listening when the model loads. Construction does not check file existence.
+
+The backend accepts an explicit `socket_path` (absolute string or Python
+`Path`) which takes precedence over the environment. An explicit empty
+path is invalid. Unix mode ignores TCP host and port for connection setup
+and requires DVAPI 3.0.0.0. Connection failures do not trigger retries or
+TCP fallback. Remove the variable or set it to an empty string to select TCP.
+
 ## Runtime profiling
 
 Optional runtime profiling can be enabled with:
